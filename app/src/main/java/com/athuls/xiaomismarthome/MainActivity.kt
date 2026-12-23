@@ -1,6 +1,10 @@
 package com.athuls.xiaomismarthome
 
 import android.os.Bundle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -117,13 +121,40 @@ private fun DashboardCard(modifier: Modifier, title: String, subtitle: String, k
 
 @Composable
 private fun DeviceInfoPage(title: String, model: String, key: String, ip: String, store: DeviceCredentialStore) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var testing by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf("Connection has not been tested yet.") }
+    var details by remember { mutableStateOf("") }
     Surface(Modifier.fillMaxSize(), color = Panel, shape = RoundedCornerShape(20.dp)) {
         Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Text("Model: $model", color = Muted)
             Text("Local address: ${store.getIp(key) ?: ip}", color = Muted)
             Text(if (store.isConfigured(key)) "Authentication token stored securely on this tablet." else "Device has not been paired yet.", color = if (store.isConfigured(key)) Good else Muted)
-            Text("Live controls will be enabled after the local protocol handshake is implemented and verified.", color = Muted)
+            if (key == "purifier") {
+                Button(onClick = {
+                    val savedToken = store.getToken(key)
+                    val savedIp = store.getIp(key) ?: ip
+                    if (savedToken == null) { result = "No saved token. Pair the purifier in Settings first." }
+                    else {
+                        testing = true
+                        result = "Testing local connection…"
+                        (context as? ComponentActivity)?.lifecycleScope?.launch {
+                            val response = withContext(Dispatchers.IO) { runCatching { MiioClient(savedIp, savedToken).getDeviceInfo() } }
+                            testing = false
+                            response.onSuccess { details = it; result = "Connected · authentication successful" }
+                                .onFailure { details = ""; result = it.message ?: "Connection failed. Check the IP, token and Wi-Fi." }
+                        } ?: run { testing = false; result = "Unable to start connection test." }
+                    }
+                }, enabled = store.isConfigured(key) && !testing, modifier = Modifier.height(48.dp)) {
+                    Text(if (testing) "Testing…" else "Test local connection")
+                }
+                Text(result, color = if (result.startsWith("Connected")) Good else Muted)
+                if (details.isNotBlank()) Text(details, color = Color.White, fontSize = 13.sp)
+                Text("Read-only test. No purifier settings will be changed.", color = Muted, fontSize = 11.sp)
+            } else {
+                Text("Vacuum communication will be implemented and tested separately.", color = Muted)
+            }
         }
     }
 }

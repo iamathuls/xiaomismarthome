@@ -124,10 +124,42 @@ private fun DeviceInfoPage(title: String, model: String, key: String, ip: String
     val context = androidx.compose.ui.platform.LocalContext.current
     var testing by remember { mutableStateOf(false) }
     var refreshingStatus by remember { mutableStateOf(false) }
+    var changingControl by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf("Connection has not been tested yet.") }
     var details by remember { mutableStateOf("") }
     var purifierStatus by remember { mutableStateOf("") }
     var statusMessage by remember { mutableStateOf("Live status has not been loaded yet.") }
+    fun runControl(command: (MiioClient) -> String) {
+        val savedToken = store.getToken(key)
+        val savedIp = store.getIp(key) ?: ip
+        if (savedToken == null) {
+            statusMessage = "No saved token. Pair the purifier in Settings first."
+            return
+        }
+        changingControl = true
+        statusMessage = "Sending purifier command…"
+        (context as? ComponentActivity)?.lifecycleScope?.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    val client = MiioClient(savedIp, savedToken)
+                    val acknowledgement = command(client)
+                    val latestStatus = client.readPurifierStatus()
+                    acknowledgement to latestStatus
+                }
+            }
+            changingControl = false
+            outcome.onSuccess {
+                purifierStatus = it.second
+                statusMessage = it.first + " Live status refreshed."
+            }.onFailure {
+                statusMessage = it.message ?: "Purifier command failed."
+            }
+        } ?: run {
+            changingControl = false
+            statusMessage = "Unable to start purifier command."
+        }
+    }
+
     Surface(Modifier.fillMaxSize(), color = Panel, shape = RoundedCornerShape(20.dp)) {
         Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
@@ -154,6 +186,24 @@ private fun DeviceInfoPage(title: String, model: String, key: String, ip: String
                 }
                 Text(result, color = if (result.startsWith("Connected")) Good else Muted)
                 if (details.isNotBlank()) Text(details, color = Color.White, fontSize = 13.sp)
+                Text("Power", color = Color.White, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(onClick = { runControl { it.setPower(true) } },
+                        enabled = store.isConfigured(key) && !testing && !refreshingStatus && !changingControl,
+                        modifier = Modifier.weight(1f).height(46.dp)) { Text("Turn ON") }
+                    OutlinedButton(onClick = { runControl { it.setPower(false) } },
+                        enabled = store.isConfigured(key) && !testing && !refreshingStatus && !changingControl,
+                        modifier = Modifier.weight(1f).height(46.dp)) { Text("Turn OFF") }
+                }
+                Text("Operating mode", color = Color.White, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Auto" to 0, "Sleep" to 1, "Manual" to 2).forEach { (label, value) ->
+                        OutlinedButton(onClick = { runControl { it.setMode(value) } },
+                            enabled = store.isConfigured(key) && !testing && !refreshingStatus && !changingControl,
+                            modifier = Modifier.weight(1f).height(46.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp)) { Text(label, fontSize = 12.sp) }
+                    }
+                }
                 Button(onClick = {
                     val savedToken = store.getToken(key)
                     val savedIp = store.getIp(key) ?: ip
@@ -179,7 +229,7 @@ private fun DeviceInfoPage(title: String, model: String, key: String, ip: String
                             statusMessage = "Unable to start status refresh."
                         }
                     }
-                }, enabled = store.isConfigured(key) && !testing && !refreshingStatus,
+                }, enabled = store.isConfigured(key) && !testing && !refreshingStatus && !changingControl,
                     modifier = Modifier.height(48.dp)) {
                     Text(if (refreshingStatus) "Refreshing…" else "Refresh live status")
                 }
@@ -190,7 +240,7 @@ private fun DeviceInfoPage(title: String, model: String, key: String, ip: String
                             modifier = Modifier.padding(18.dp), lineHeight = 25.sp)
                     }
                 }
-                Text("Read-only queries. No purifier settings will be changed.", color = Muted, fontSize = 11.sp)
+                Text("Power and mode controls send commands directly over your local Wi-Fi.", color = Muted, fontSize = 11.sp)
             } else {
                 Text("Vacuum communication will be implemented and tested separately.", color = Muted)
             }

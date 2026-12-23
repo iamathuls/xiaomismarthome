@@ -29,10 +29,18 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
             if (helloReply.size != 32 || helloReply[0] != 0x21.toByte() || helloReply[1] != 0x31.toByte()) {
                 throw IllegalStateException("Unexpected reply. Confirm the purifier IP address.")
             }
+
+            // Some provisioned Xiaomi firmware hides the token in the hello response
+            // by returning 16 zeroes or 16 FF bytes. Only compare when a real token
+            // is disclosed; otherwise authenticate the encrypted request with our
+            // securely stored token.
             val deviceToken = helloReply.copyOfRange(16, 32)
-            if (!MessageDigest.isEqual(deviceToken, token)) {
-                throw IllegalStateException("Token authentication failed. Recheck the purifier token saved in Settings.")
+            val tokenHidden = deviceToken.all { it == 0.toByte() } ||
+                deviceToken.all { it == 0xFF.toByte() }
+            if (!tokenHidden && !MessageDigest.isEqual(deviceToken, token)) {
+                throw IllegalStateException("The purifier disclosed a different token. Recheck the token saved in Settings.")
             }
+
             val deviceId = helloReply.copyOfRange(8, 12)
             val deviceStamp = readUInt32(helloReply, 12)
             val requestId = 1
@@ -61,7 +69,7 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
                 throw IllegalStateException("Response authentication failed. Check the saved token.")
             }
             val plain = crypt(Cipher.DECRYPT_MODE, encryptedReply)
-            val json = JSONObject(String(plain, Charsets.UTF_8).trimEnd('\u0000'))
+            val json = JSONObject(String(plain, Charsets.UTF_8).trimEnd('\\u0000'))
             if (json.optInt("id", -1) != requestId) throw IllegalStateException("Unexpected response ID from purifier.")
             val info = json.optJSONObject("result") ?: throw IllegalStateException(json.optString("error", "Purifier returned no device information."))
             val foundModel = info.optString("model", "Unknown model")
@@ -69,8 +77,8 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
             val mac = info.optString("mac", "")
             return buildString {
                 append("Device: ").append(foundModel)
-                append("\nFirmware: ").append(firmware)
-                if (mac.isNotBlank()) append("\nMAC: ").append(mac)
+                append("\\nFirmware: ").append(firmware)
+                if (mac.isNotBlank()) append("\\nMAC: ").append(mac)
             }
         }
     }

@@ -1,5 +1,6 @@
 package com.athuls.xiaomismarthome
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -9,7 +10,7 @@ import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-/** Read-only Xiaomi miIO LAN client. Never logs or exposes the device token. */
+/** Xiaomi miIO LAN client. Never logs or exposes the device token. */
 internal class MiioClient(private val ip: String, tokenHex: String) {
     private val token = tokenHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
     private val address = InetAddress.getByName(ip)
@@ -17,8 +18,68 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
     init { require(token.size == 16) { "Saved token is invalid. Re-enter it in Settings." } }
 
     fun getDeviceInfo(): String {
+        val info = request("miIO.info", JSONArray()).optJSONObject("result")
+            ?: throw IllegalStateException("Purifier returned no device information.")
+        return buildString {
+            append("Device: ").append(info.optString("model", "Unknown model"))
+            append("\nFirmware: ").append(info.optString("fw_ver", "Unknown"))
+            val mac = info.optString("mac", "")
+            if (mac.isNotBlank()) append("\nMAC: ").append(mac)
+        }
+    }
+
+    /** Reads the model-specific MIoT properties; this method does not change device state. */
+    fun readPurifierStatus(): String {
+        val params = JSONArray()
+        val properties = listOf(2 to 1, 2 to 4, 3 to 4, 4 to 1, 4 to 4)
+        properties.forEach { (siid, piid) ->
+            params.put(JSONObject().put("did", "prop." + siid + "." + piid).put("siid", siid).put("piid", piid))
+        }
+        val response = request("get_properties", params)
+        val values = response.optJSONArray("result")
+            ?: throw IllegalStateException("Purifier did not return MIoT properties: " +
+                (response.optJSONObject("error")?.optString("message") ?: "unknown response"))
+        val byProperty = mutableMapOf<Pair<Int, Int>, JSONObject>()
+        for (i in 0 until values.length()) {
+            val item = values.optJSONObject(i) ?: continue
+            byProperty[item.optInt("siid") to item.optInt("piid")] = item
+        }
+
+        fun property(siid: Int, piid: Int): Any? {
+            val item = byProperty[siid to piid] ?: return null
+            if (item.optInt("code", -1) != 0 || !item.has("value")) return null
+            return item.opt("value")
+        }
+        fun display(value: Any?): String = when (value) {
+            null, JSONObject.NULL -> "Unavailable"
+            is Boolean -> if (value) "On" else "Off"
+            else -> value.toString()
+        }
+        val power = property(2, 1)
+        val modeValue = property(2, 4)
+        val mode = when ((modeValue as? Number)?.toInt()) {
+            0 -> "Auto"
+            1 -> "Sleep"
+            2 -> "Manual"
+            null -> display(modeValue)
+            else -> "Unknown (" + display(modeValue) + ")"
+        }
+        val pm25 = property(3, 4)
+        val filterLife = property(4, 1)
+        val filterDays = property(4, 4)
+        val powerText = if (power is Number) if (power.toInt() == 1) "On" else "Off" else display(power)
+        return buildString {
+            append("Power: ").append(powerText)
+            append("\nMode: ").append(mode)
+            append("\nPM2.5: ").append(if (pm25 == null) "Unavailable" else display(pm25) + " µg/m³")
+            append("\nFilter life: ").append(if (filterLife == null) "Unavailable" else display(filterLife) + "%")
+            append("\nFilter remaining: ").append(if (filterDays == null) "Unavailable" else display(filterDays) + " days")
+        }
+    }
+
+    private fun request(method: String, params: JSONArray): JSONObject {
         DatagramSocket().use { socket ->
-            socket.soTimeout = 4000
+            socket.soTimeout = 5000
             val hello = ByteArray(32) { 0xFF.toByte() }
             hello[0] = 0x21
             hello[1] = 0x31
@@ -30,13 +91,9 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
                 throw IllegalStateException("Unexpected reply. Confirm the purifier IP address.")
             }
 
-            // Some provisioned Xiaomi firmware hides the token in the hello response
-            // by returning 16 zeroes or 16 FF bytes. Only compare when a real token
-            // is disclosed; otherwise authenticate the encrypted request with our
-            // securely stored token.
+            // Some provisioned Xiaomi firmware hides the token in the hello response.
             val deviceToken = helloReply.copyOfRange(16, 32)
-            val tokenHidden = deviceToken.all { it == 0.toByte() } ||
-                deviceToken.all { it == 0xFF.toByte() }
+            val tokenHidden = deviceToken.all { it == 0.toByte() } || deviceToken.all { it == 0xFF.toByte() }
             if (!tokenHidden && !MessageDigest.isEqual(deviceToken, token)) {
                 throw IllegalStateException("The purifier disclosed a different token. Recheck the token saved in Settings.")
             }
@@ -44,8 +101,8 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
             val deviceId = helloReply.copyOfRange(8, 12)
             val deviceStamp = readUInt32(helloReply, 12)
             val requestId = 1
-            val payload = JSONObject().put("id", requestId).put("method", "miIO.info")
-                .put("params", org.json.JSONArray()).toString().toByteArray(Charsets.UTF_8) + byteArrayOf(0)
+            val payload = JSONObject().put("id", requestId).put("method", method)
+                .put("params", params).toString().toByteArray(Charsets.UTF_8) + byteArrayOf(0)
             val encrypted = crypt(Cipher.ENCRYPT_MODE, payload)
             val packet = ByteArray(32 + encrypted.size)
             packet[0] = 0x21
@@ -71,15 +128,11 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
             val plain = crypt(Cipher.DECRYPT_MODE, encryptedReply)
             val json = JSONObject(String(plain, Charsets.UTF_8).trimEnd('\u0000'))
             if (json.optInt("id", -1) != requestId) throw IllegalStateException("Unexpected response ID from purifier.")
-            val info = json.optJSONObject("result") ?: throw IllegalStateException(json.optString("error", "Purifier returned no device information."))
-            val foundModel = info.optString("model", "Unknown model")
-            val firmware = info.optString("fw_ver", "Unknown")
-            val mac = info.optString("mac", "")
-            return buildString {
-                append("Device: ").append(foundModel)
-                append("\nFirmware: ").append(firmware)
-                if (mac.isNotBlank()) append("\nMAC: ").append(mac)
+            if (json.has("error")) {
+                val error = json.optJSONObject("error")
+                throw IllegalStateException(error?.optString("message") ?: "Purifier rejected the " + method + " request.")
             }
+            return json
         }
     }
 

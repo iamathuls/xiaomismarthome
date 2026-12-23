@@ -4,19 +4,23 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -38,151 +42,129 @@ class MainActivity : ComponentActivity() {
             android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
             android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
         )
-        setContent { HomePanel() }
+        val credentialStore = DeviceCredentialStore(applicationContext)
+        setContent { HomePanel(credentialStore) }
     }
 }
 
 @Composable
-private fun HomePanel() {
-    MaterialTheme(
-        colorScheme = darkColorScheme(
-            background = AppBackground,
-            surface = Panel,
-            primary = Accent,
-            secondary = Good
-        )
-    ) {
-        Row(
-            modifier = Modifier.fillMaxSize().background(AppBackground).padding(22.dp),
-            horizontalArrangement = Arrangement.spacedBy(20.dp)
-        ) {
-            NavigationRailPanel()
-            Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                Header()
-                Spacer(Modifier.height(18.dp))
-                Row(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    DeviceCard(
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                        title = "Robot Vacuum S10",
-                        subtitle = "Xiaomi Robot Vacuum",
-                        icon = { Icon(Icons.Default.CleaningServices, null, tint = Accent, modifier = Modifier.size(34.dp)) },
-                        status = "Not connected",
-                        detail = "Connect to your home Wi-Fi to get live status.",
-                        primaryAction = "Start cleaning",
-                        secondaryAction = "Return to dock"
-                    )
-                    DeviceCard(
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                        title = "Air Purifier 4 Compact",
-                        subtitle = "Mijia Air Purifier",
-                        icon = { Icon(Icons.Default.Air, null, tint = Accent, modifier = Modifier.size(34.dp)) },
-                        status = "Not connected",
-                        detail = "Air quality and filter information will appear here.",
-                        primaryAction = "Power",
-                        secondaryAction = "Fan settings"
-                    )
-                }
-                Spacer(Modifier.height(14.dp))
-                Footer()
-            }
-        }
-    }
-}
-
-@Composable
-private fun NavigationRailPanel() {
-    Column(
-        modifier = Modifier.width(76.dp).fillMaxHeight()
-            .background(Panel, RoundedCornerShape(22.dp)).padding(vertical = 18.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(22.dp)
-    ) {
-        Icon(Icons.Default.Home, contentDescription = "Home", tint = Accent, modifier = Modifier.size(30.dp))
-        HorizontalDivider(color = Color(0xFF303946), modifier = Modifier.padding(horizontal = 16.dp))
-        Icon(Icons.Default.CleaningServices, contentDescription = "Vacuum", tint = Muted, modifier = Modifier.size(26.dp))
-        Icon(Icons.Default.Air, contentDescription = "Air purifier", tint = Muted, modifier = Modifier.size(26.dp))
-        Spacer(Modifier.weight(1f))
-        Icon(Icons.Default.Settings, contentDescription = "Settings", tint = Muted, modifier = Modifier.size(26.dp))
-    }
-}
-
-@Composable
-private fun Header() {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text("Home", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-            Text("Your devices, together.", color = Muted, fontSize = 13.sp)
-        }
-        Surface(color = Panel, shape = RoundedCornerShape(50)) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+private fun HomePanel(store: DeviceCredentialStore) {
+    var page by remember { mutableStateOf("Home") }
+    var refresh by remember { mutableIntStateOf(0) }
+    MaterialTheme(colorScheme = darkColorScheme(background = AppBackground, surface = Panel, primary = Accent, secondary = Good)) {
+        Row(Modifier.fillMaxSize().background(AppBackground).padding(22.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            Column(
+                Modifier.width(76.dp).fillMaxHeight().background(Panel, RoundedCornerShape(22.dp)).padding(vertical = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(22.dp)
             ) {
-                Box(Modifier.size(8.dp).background(Muted, RoundedCornerShape(50)))
-                Text("LOCAL NETWORK · SETUP REQUIRED", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                NavIcon(Icons.Default.Home, "Home", page == "Home") { page = "Home" }
+                HorizontalDivider(color = Color(0xFF303946), modifier = Modifier.padding(horizontal = 16.dp))
+                NavIcon(Icons.Default.CleaningServices, "Vacuum", page == "Vacuum") { page = "Vacuum" }
+                NavIcon(Icons.Default.Air, "Purifier", page == "Purifier") { page = "Purifier" }
+                Spacer(Modifier.weight(1f))
+                NavIcon(Icons.Default.Settings, "Settings", page == "Settings") { page = "Settings" }
+            }
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(if (page == "Home") "Home" else page, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                        Text("Your devices, together.", color = Muted, fontSize = 13.sp)
+                    }
+                    Surface(color = Panel, shape = RoundedCornerShape(50)) {
+                        Text("LOCAL NETWORK · SETUP REQUIRED", Modifier.padding(horizontal = 14.dp, vertical = 9.dp), color = Muted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+                when (page) {
+                    "Settings" -> PairingPage(store) { refresh++ }
+                    "Purifier" -> DeviceInfoPage("Air Purifier 4 Compact", "xiaomi.airp.cpa4m", "purifier", "192.168.1.108", store, refresh)
+                    "Vacuum" -> DeviceInfoPage("Robot Vacuum S10", "Xiaomi Robot Vacuum S10", "vacuum", "192.168.1.107", store, refresh)
+                    else -> Dashboard(store, refresh) { page = it }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun DeviceCard(
-    modifier: Modifier,
-    title: String,
-    subtitle: String,
-    icon: @Composable () -> Unit,
-    status: String,
-    detail: String,
-    primaryAction: String,
-    secondaryAction: String
-) {
-    Surface(modifier = modifier, color = Panel, shape = RoundedCornerShape(22.dp)) {
-        Column(modifier = Modifier.fillMaxSize().padding(20.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(color = PanelAlt, shape = RoundedCornerShape(14.dp), modifier = Modifier.size(58.dp)) {
-                    Box(contentAlignment = Alignment.Center) { icon() }
-                }
-                Spacer(Modifier.width(12.dp))
-                Column {
-                    Text(title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    Text(subtitle, color = Muted, fontSize = 11.sp)
-                }
-            }
+private fun NavIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(color = if (selected) PanelAlt else Color.Transparent, shape = RoundedCornerShape(14.dp), modifier = Modifier.size(48.dp).clickable(onClick = onClick)) {
+        Box(contentAlignment = Alignment.Center) { Icon(icon, label, tint = if (selected) Accent else Muted, modifier = Modifier.size(26.dp)) }
+    }
+}
+
+@Composable
+private fun Dashboard(store: DeviceCredentialStore, refresh: Int, navigate: (String) -> Unit) {
+    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        DashboardCard(Modifier.weight(1f).fillMaxHeight(), "Robot Vacuum S10", "Xiaomi Robot Vacuum", "vacuum", "192.168.1.107", store) { navigate("Vacuum") }
+        DashboardCard(Modifier.weight(1f).fillMaxHeight(), "Air Purifier 4 Compact", "xiaomi.airp.cpa4m", "purifier", "192.168.1.108", store) { navigate("Purifier") }
+    }
+    Spacer(Modifier.height(14.dp))
+    Text("XIAOMI HOME PANEL  •  LOCAL-FIRST  •  VERSION 0.2.0", color = Muted, fontSize = 10.sp, letterSpacing = 1.sp)
+}
+
+@Composable
+private fun DashboardCard(modifier: Modifier, title: String, subtitle: String, key: String, defaultIp: String, store: DeviceCredentialStore, onOpen: () -> Unit) {
+    Surface(modifier, color = Panel, shape = RoundedCornerShape(22.dp)) {
+        Column(Modifier.fillMaxSize().padding(20.dp)) {
+            Text(title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+            Text(subtitle, color = Muted, fontSize = 11.sp)
             Spacer(Modifier.height(22.dp))
+            val configured = store.isConfigured(key)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.size(8.dp).background(Muted, RoundedCornerShape(50)))
-                Text(status, color = Muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Box(Modifier.size(8.dp).background(if (configured) Good else Muted, RoundedCornerShape(50)))
+                Text(if (configured) "Credentials saved" else "Not paired", color = if (configured) Good else Muted, fontSize = 13.sp)
             }
-            Spacer(Modifier.height(8.dp))
-            Text(detail, color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
+            Text("Local IP: ${store.getIp(key) ?: defaultIp}", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
             Spacer(Modifier.weight(1f))
-            Button(
-                onClick = { },
-                enabled = false,
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-                shape = RoundedCornerShape(13.dp)
-            ) { Text(primaryAction) }
-            Spacer(Modifier.height(9.dp))
-            OutlinedButton(
-                onClick = { },
-                enabled = false,
-                modifier = Modifier.fillMaxWidth().height(46.dp),
-                shape = RoundedCornerShape(13.dp)
-            ) { Text(secondaryAction) }
-            Text("Controls activate after device pairing", color = Muted, fontSize = 10.sp, modifier = Modifier.padding(top = 10.dp))
+            Button(onClick = onOpen, Modifier.fillMaxWidth().height(48.dp)) { Text("Device details") }
+            Text("Pair and configure in Settings", color = Muted, fontSize = 10.sp, modifier = Modifier.padding(top = 10.dp))
         }
     }
 }
 
 @Composable
-private fun Footer() {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("XIAOMI HOME PANEL", color = Muted, fontSize = 10.sp, letterSpacing = 1.4.sp)
-        Spacer(Modifier.weight(1f))
-        Text("LOCAL-FIRST  •  VERSION 0.1.0", color = Muted, fontSize = 10.sp, letterSpacing = 0.8.sp)
+private fun DeviceInfoPage(title: String, model: String, key: String, ip: String, store: DeviceCredentialStore, refresh: Int) {
+    Surface(Modifier.fillMaxWidth().weight(1f), color = Panel, shape = RoundedCornerShape(20.dp)) {
+        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text("Model: $model", color = Muted)
+            Text("Local address: ${store.getIp(key) ?: ip}", color = Muted)
+            Text(if (store.isConfigured(key)) "Authentication token stored securely on this tablet." else "Device has not been paired yet.", color = if (store.isConfigured(key)) Good else Muted)
+            Text("Live controls will be enabled after the local protocol handshake is implemented and verified.", color = Muted)
+        }
+    }
+}
+
+@Composable
+private fun PairingPage(store: DeviceCredentialStore, onSaved: () -> Unit) {
+    var selected by remember { mutableStateOf("purifier") }
+    var purifierIp by remember { mutableStateOf("192.168.1.108") }
+    var vacuumIp by remember { mutableStateOf("192.168.1.107") }
+    var token by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf("Tokens are encrypted with an Android Keystore key and stay on this tablet.") }
+    Surface(Modifier.fillMaxWidth().weight(1f), color = Panel, shape = RoundedCornerShape(20.dp)) {
+        Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Device pairing", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text("Choose a device, confirm its LAN address and enter its 32-character token.", color = Muted, fontSize = 12.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FilterChip(selected == "purifier", { selected = "purifier"; token = ""; message = "Enter the purifier token." }, label = { Text("Air Purifier") })
+                FilterChip(selected == "vacuum", { selected = "vacuum"; token = ""; message = "Enter the vacuum token." }, label = { Text("Vacuum S10") })
+            }
+            OutlinedTextField(value = if (selected == "purifier") purifierIp else vacuumIp, onValueChange = { if (selected == "purifier") purifierIp = it else vacuumIp = it }, label = { Text("Local IP address") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = token, onValueChange = { token = it.filter { c -> c.isLetterOrDigit() }.take(32) }, label = { Text("32-character device token") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii), modifier = Modifier.fillMaxWidth())
+            Button(onClick = {
+                try {
+                    val ip = if (selected == "purifier") purifierIp.trim() else vacuumIp.trim()
+                    store.save(selected, ip, token.trim())
+                    token = ""
+                    message = "Credentials encrypted and saved on this tablet. Local authentication has not yet been tested."
+                    onSaved()
+                } catch (e: Exception) { message = e.message ?: "Could not save credentials." }
+            }, enabled = token.length == 32, modifier = Modifier.height(48.dp)) { Text("Save securely") }
+            Text(message, color = Muted, fontSize = 12.sp)
+            Text("Never share or commit your token. Saving credentials does not yet mean the device is connected.", color = Color(0xFFFFC47A), fontSize = 11.sp)
+        }
     }
 }

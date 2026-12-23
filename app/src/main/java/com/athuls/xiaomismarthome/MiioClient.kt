@@ -77,6 +77,36 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
         }
     }
 
+    /** Writes only the requested purifier power state. */
+    fun setPower(enabled: Boolean): String {
+        val params = JSONArray().put(
+            JSONObject().put("did", "prop.2.1").put("siid", 2).put("piid", 1).put("value", enabled)
+        )
+        return setProperty(params, "power")
+    }
+
+    /** MIoT mode values for this model: 0 Auto, 1 Sleep, 2 Manual. */
+    fun setMode(mode: Int): String {
+        require(mode in 0..2) { "Unsupported purifier mode." }
+        val params = JSONArray().put(
+            JSONObject().put("did", "prop.2.4").put("siid", 2).put("piid", 4).put("value", mode)
+        )
+        return setProperty(params, "mode")
+    }
+
+    private fun setProperty(params: JSONArray, label: String): String {
+        val response = request("set_properties", params)
+        val results = response.optJSONArray("result")
+            ?: throw IllegalStateException("Purifier returned no acknowledgement for the " + label + " change.")
+        val item = results.optJSONObject(0)
+            ?: throw IllegalStateException("Purifier returned an invalid acknowledgement.")
+        val code = item.optInt("code", -1)
+        if (code != 0) {
+            throw IllegalStateException("Purifier rejected the " + label + " change (MIoT code " + code + ").")
+        }
+        return "Purifier accepted the " + label + " change."
+    }
+
     private fun request(method: String, params: JSONArray): JSONObject {
         DatagramSocket().use { socket ->
             socket.soTimeout = 5000

@@ -32,6 +32,7 @@ class DeviceCredentialStore(context: Context) {
     }
 
     fun getIp(device: String): String? = decrypt(device)?.optString("ip")?.takeIf { it.isNotBlank() }
+    internal fun getToken(device: String): String? = decrypt(device)?.optString("token")?.takeIf { it.isNotBlank() }
     fun isConfigured(device: String): Boolean = prefs.contains(device)
 
     private fun decrypt(device: String): JSONObject? = runCatching {

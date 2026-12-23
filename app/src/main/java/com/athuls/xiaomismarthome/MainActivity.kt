@@ -35,15 +35,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.decorView.systemUiVisibility = (
-            android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or
-            android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-            android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
-            android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
-            android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
-            android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+            android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+            android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
         )
-        val credentialStore = DeviceCredentialStore(applicationContext)
-        setContent { HomePanel(credentialStore) }
+        setContent { HomePanel(DeviceCredentialStore(applicationContext)) }
     }
 }
 
@@ -53,11 +49,8 @@ private fun HomePanel(store: DeviceCredentialStore) {
     var refresh by remember { mutableIntStateOf(0) }
     MaterialTheme(colorScheme = darkColorScheme(background = AppBackground, surface = Panel, primary = Accent, secondary = Good)) {
         Row(Modifier.fillMaxSize().background(AppBackground).padding(22.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-            Column(
-                Modifier.width(76.dp).fillMaxHeight().background(Panel, RoundedCornerShape(22.dp)).padding(vertical = 18.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(22.dp)
-            ) {
+            Column(Modifier.width(76.dp).fillMaxHeight().background(Panel, RoundedCornerShape(22.dp)).padding(vertical = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(22.dp)) {
                 NavIcon(Icons.Default.Home, "Home", page == "Home") { page = "Home" }
                 HorizontalDivider(color = Color(0xFF303946), modifier = Modifier.padding(horizontal = 16.dp))
                 NavIcon(Icons.Default.CleaningServices, "Vacuum", page == "Vacuum") { page = "Vacuum" }
@@ -78,9 +71,9 @@ private fun HomePanel(store: DeviceCredentialStore) {
                 Spacer(Modifier.height(18.dp))
                 when (page) {
                     "Settings" -> PairingPage(store) { refresh++ }
-                    "Purifier" -> DeviceInfoPage("Air Purifier 4 Compact", "xiaomi.airp.cpa4m", "purifier", "192.168.1.108", store, refresh)
-                    "Vacuum" -> DeviceInfoPage("Robot Vacuum S10", "Xiaomi Robot Vacuum S10", "vacuum", "192.168.1.107", store, refresh)
-                    else -> Dashboard(store, refresh) { page = it }
+                    "Purifier" -> DeviceInfoPage("Air Purifier 4 Compact", "xiaomi.airp.cpa4m", "purifier", "192.168.1.108", store)
+                    "Vacuum" -> DeviceInfoPage("Robot Vacuum S10", "Xiaomi Robot Vacuum S10", "vacuum", "192.168.1.107", store)
+                    else -> Dashboard(store) { page = it }
                 }
             }
         }
@@ -95,13 +88,11 @@ private fun NavIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, label
 }
 
 @Composable
-private fun Dashboard(store: DeviceCredentialStore, refresh: Int, navigate: (String) -> Unit) {
-    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+private fun Dashboard(store: DeviceCredentialStore, navigate: (String) -> Unit) {
+    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         DashboardCard(Modifier.weight(1f).fillMaxHeight(), "Robot Vacuum S10", "Xiaomi Robot Vacuum", "vacuum", "192.168.1.107", store) { navigate("Vacuum") }
         DashboardCard(Modifier.weight(1f).fillMaxHeight(), "Air Purifier 4 Compact", "xiaomi.airp.cpa4m", "purifier", "192.168.1.108", store) { navigate("Purifier") }
     }
-    Spacer(Modifier.height(14.dp))
-    Text("XIAOMI HOME PANEL  •  LOCAL-FIRST  •  VERSION 0.2.0", color = Muted, fontSize = 10.sp, letterSpacing = 1.sp)
 }
 
 @Composable
@@ -125,8 +116,8 @@ private fun DashboardCard(modifier: Modifier, title: String, subtitle: String, k
 }
 
 @Composable
-private fun DeviceInfoPage(title: String, model: String, key: String, ip: String, store: DeviceCredentialStore, refresh: Int) {
-    Surface(Modifier.fillMaxWidth().weight(1f), color = Panel, shape = RoundedCornerShape(20.dp)) {
+private fun DeviceInfoPage(title: String, model: String, key: String, ip: String, store: DeviceCredentialStore) {
+    Surface(Modifier.fillMaxSize(), color = Panel, shape = RoundedCornerShape(20.dp)) {
         Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Text("Model: $model", color = Muted)
@@ -144,7 +135,7 @@ private fun PairingPage(store: DeviceCredentialStore, onSaved: () -> Unit) {
     var vacuumIp by remember { mutableStateOf("192.168.1.107") }
     var token by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("Tokens are encrypted with an Android Keystore key and stay on this tablet.") }
-    Surface(Modifier.fillMaxWidth().weight(1f), color = Panel, shape = RoundedCornerShape(20.dp)) {
+    Surface(Modifier.fillMaxSize(), color = Panel, shape = RoundedCornerShape(20.dp)) {
         Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Device pairing", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Text("Choose a device, confirm its LAN address and enter its 32-character token.", color = Muted, fontSize = 12.sp)

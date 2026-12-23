@@ -69,7 +69,7 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
                 throw IllegalStateException("Response authentication failed. Check the saved token.")
             }
             val plain = crypt(Cipher.DECRYPT_MODE, encryptedReply)
-            val json = JSONObject(String(plain, Charsets.UTF_8).trimEnd('\\u0000'))
+            val json = JSONObject(String(plain, Charsets.UTF_8).trimEnd('\u0000'))
             if (json.optInt("id", -1) != requestId) throw IllegalStateException("Unexpected response ID from purifier.")
             val info = json.optJSONObject("result") ?: throw IllegalStateException(json.optString("error", "Purifier returned no device information."))
             val foundModel = info.optString("model", "Unknown model")
@@ -77,8 +77,8 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
             val mac = info.optString("mac", "")
             return buildString {
                 append("Device: ").append(foundModel)
-                append("\\nFirmware: ").append(firmware)
-                if (mac.isNotBlank()) append("\\nMAC: ").append(mac)
+                append("\nFirmware: ").append(firmware)
+                if (mac.isNotBlank()) append("\nMAC: ").append(mac)
             }
         }
     }

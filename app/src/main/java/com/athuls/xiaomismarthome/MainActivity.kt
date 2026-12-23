@@ -123,8 +123,11 @@ private fun DashboardCard(modifier: Modifier, title: String, subtitle: String, k
 private fun DeviceInfoPage(title: String, model: String, key: String, ip: String, store: DeviceCredentialStore) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var testing by remember { mutableStateOf(false) }
+    var refreshingStatus by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf("Connection has not been tested yet.") }
     var details by remember { mutableStateOf("") }
+    var purifierStatus by remember { mutableStateOf("") }
+    var statusMessage by remember { mutableStateOf("Live status has not been loaded yet.") }
     Surface(Modifier.fillMaxSize(), color = Panel, shape = RoundedCornerShape(20.dp)) {
         Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
@@ -151,7 +154,43 @@ private fun DeviceInfoPage(title: String, model: String, key: String, ip: String
                 }
                 Text(result, color = if (result.startsWith("Connected")) Good else Muted)
                 if (details.isNotBlank()) Text(details, color = Color.White, fontSize = 13.sp)
-                Text("Read-only test. No purifier settings will be changed.", color = Muted, fontSize = 11.sp)
+                Button(onClick = {
+                    val savedToken = store.getToken(key)
+                    val savedIp = store.getIp(key) ?: ip
+                    if (savedToken == null) {
+                        statusMessage = "No saved token. Pair the purifier in Settings first."
+                    } else {
+                        refreshingStatus = true
+                        statusMessage = "Reading purifier status…"
+                        (context as? ComponentActivity)?.lifecycleScope?.launch {
+                            val response = withContext(Dispatchers.IO) {
+                                runCatching { MiioClient(savedIp, savedToken).readPurifierStatus() }
+                            }
+                            refreshingStatus = false
+                            response.onSuccess {
+                                purifierStatus = it
+                                statusMessage = "Status updated successfully."
+                            }.onFailure {
+                                purifierStatus = ""
+                                statusMessage = it.message ?: "Could not read purifier status."
+                            }
+                        } ?: run {
+                            refreshingStatus = false
+                            statusMessage = "Unable to start status refresh."
+                        }
+                    }
+                }, enabled = store.isConfigured(key) && !testing && !refreshingStatus,
+                    modifier = Modifier.height(48.dp)) {
+                    Text(if (refreshingStatus) "Refreshing…" else "Refresh live status")
+                }
+                Text(statusMessage, color = if (statusMessage.startsWith("Status updated")) Good else Muted, fontSize = 12.sp)
+                if (purifierStatus.isNotBlank()) {
+                    Surface(color = PanelAlt, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                        Text(purifierStatus, color = Color.White, fontSize = 15.sp,
+                            modifier = Modifier.padding(18.dp), lineHeight = 25.sp)
+                    }
+                }
+                Text("Read-only queries. No purifier settings will be changed.", color = Muted, fontSize = 11.sp)
             } else {
                 Text("Vacuum communication will be implemented and tested separately.", color = Muted)
             }

@@ -121,6 +121,8 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
             .put("in", JSONArray().put(JSONObject().put("piid", 2).put("value", mapId)))
 
         val response = request("action", actionParams)
+        // Diagnostic only: records the room-list response (never the token or credentials).
+        Log.d("MiioClient", "S10 room-list response: ${response.toString().take(3000)}")
         val actionResult = response.optJSONObject("result")
             ?: throw IllegalStateException(
                 "Room-list action returned an unexpected response: ${response.toString().take(1200)}"

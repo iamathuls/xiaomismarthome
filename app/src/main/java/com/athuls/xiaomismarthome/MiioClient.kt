@@ -114,6 +114,16 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
         val mapIdProp = fetchVacuumMapId()
         val mapId = mapIdProp
 
+        // Read-only diagnostic: ask the S10 for its saved-map list (SIID 10 / AIID 1).
+        // This does not select, upload, delete, or modify any map.
+        val mapListParams = JSONObject()
+            .put("did", "call-10-1")
+            .put("siid", 10)
+            .put("aiid", 1)
+            .put("in", JSONArray())
+        val mapListResponse = request("action", mapListParams)
+        Log.d("MiioClient", "S10 saved-map-list response (current map ID $mapId): ${mapListResponse.toString().take(3000)}")
+
         val actionParams = JSONObject()
             .put("did", "call-10-13")
             .put("siid", 10)

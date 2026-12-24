@@ -90,10 +90,10 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
         val fault = property(2, 2)
         return buildString {
             append("Status: ").append(status)
-            append("\\nBattery: ").append(if (battery == null) "Unavailable" else valueText(battery) + "%")
-            append("\\nCleaning mode: ").append(mode)
-            append("\\nCleaning type: ").append(sweepType)
-            append("\\nFault code: ").append(valueText(fault))
+            append("\nBattery: ").append(if (battery == null) "Unavailable" else valueText(battery) + "%")
+            append("\nCleaning mode: ").append(mode)
+            append("\nCleaning type: ").append(sweepType)
+            append("\nFault code: ").append(valueText(fault))
         }
     }
 

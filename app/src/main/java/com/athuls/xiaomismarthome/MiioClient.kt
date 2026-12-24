@@ -19,12 +19,81 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
 
     fun getDeviceInfo(): String {
         val info = request("miIO.info", JSONArray()).optJSONObject("result")
-            ?: throw IllegalStateException("Purifier returned no device information.")
+            ?: throw IllegalStateException("Device returned no device information.")
         return buildString {
             append("Device: ").append(info.optString("model", "Unknown model"))
             append("\nFirmware: ").append(info.optString("fw_ver", "Unknown"))
             val mac = info.optString("mac", "")
             if (mac.isNotBlank()) append("\nMAC: ").append(mac)
+        }
+    }
+
+    /** Reads the S10 MIoT status and battery properties without changing device state. */
+    fun readVacuumStatus(): String {
+        val params = JSONArray()
+        val properties = listOf(2 to 1, 2 to 2, 2 to 4, 2 to 8, 3 to 1)
+        properties.forEach { (siid, piid) ->
+            params.put(JSONObject().put("did", "prop." + siid + "." + piid).put("siid", siid).put("piid", piid))
+        }
+        val response = request("get_properties", params)
+        val values = response.optJSONArray("result")
+            ?: throw IllegalStateException("Vacuum did not return MIoT properties.")
+        val byProperty = mutableMapOf<Pair<Int, Int>, JSONObject>()
+        for (i in 0 until values.length()) {
+            val item = values.optJSONObject(i) ?: continue
+            byProperty[item.optInt("siid") to item.optInt("piid")] = item
+        }
+        fun property(siid: Int, piid: Int): Any? {
+            val item = byProperty[siid to piid] ?: return null
+            if (item.optInt("code", -1) != 0 || !item.has("value")) return null
+            return item.opt("value")
+        }
+        fun valueText(value: Any?): String =
+            if (value == null || value == JSONObject.NULL) "Unavailable" else value.toString()
+        val statusValue = (property(2, 1) as? Number)?.toInt()
+        val status = when (statusValue) {
+            0 -> "Sleep"
+            1 -> "Idle"
+            2 -> "Paused"
+            3 -> "Returning to dock"
+            4 -> "Charging"
+            5 -> "Vacuuming"
+            6 -> "Vacuuming and mopping"
+            7 -> "Mopping"
+            8 -> "Upgrading"
+            null -> "Unavailable"
+            else -> "Unknown ($statusValue)"
+        }
+        val modeValue = (property(2, 4) as? Number)?.toInt()
+        val mode = when (modeValue) {
+            0 -> "Vacuum"
+            1 -> "Vacuum + mop"
+            2 -> "Mop"
+            null -> "Unavailable"
+            else -> "Unknown ($modeValue)"
+        }
+        val sweepTypeValue = (property(2, 8) as? Number)?.toInt()
+        val sweepType = when (sweepTypeValue) {
+            0 -> "Global"
+            1 -> "Mopping"
+            2 -> "Edge"
+            3 -> "Zone"
+            4 -> "Point"
+            5 -> "Remote"
+            6 -> "Explore"
+            7 -> "Room preference"
+            8 -> "Floor preference"
+            null -> "Unavailable"
+            else -> "Unknown ($sweepTypeValue)"
+        }
+        val battery = property(3, 1)
+        val fault = property(2, 2)
+        return buildString {
+            append("Status: ").append(status)
+            append("\\nBattery: ").append(if (battery == null) "Unavailable" else valueText(battery) + "%")
+            append("\\nCleaning mode: ").append(mode)
+            append("\\nCleaning type: ").append(sweepType)
+            append("\\nFault code: ").append(valueText(fault))
         }
     }
 

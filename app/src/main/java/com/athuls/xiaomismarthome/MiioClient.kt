@@ -114,6 +114,13 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
         val mapIdProp = fetchVacuumMapId()
         val mapId = mapIdProp
 
+        // Read-only diagnostic: inspect the Mijia-to-device room mapping property.
+        val roomMappingParams = JSONArray().put(
+            JSONObject().put("did", "prop.10.22").put("siid", 10).put("piid", 22)
+        )
+        val roomMappingResponse = request("get_properties", roomMappingParams)
+        Log.d("MiioClient", "S10 Mijia-room-mapping property response: ${roomMappingResponse.toString().take(3000)}")
+
         // Read-only diagnostic: ask the S10 for its saved-map list (SIID 10 / AIID 1).
         // This does not select, upload, delete, or modify any map.
         val mapListParams = JSONObject()

@@ -104,7 +104,7 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
         // The S10 exposes the map list through action 10/1. The current map ID is
         // contained in the returned JSON string; PIID 10/2 can time out on this model.
         val mapListParams = JSONArray().put(
-            JSONObject().put("did", "vacuum-get-map-list").put("siid", 10).put("aiid", 1)
+            JSONObject().put("did", "actions").put("siid", 10).put("aiid", 1)
                 .put("in", JSONArray())
         )
         val mapListResponse = try {
@@ -131,7 +131,7 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
         val mapId = currentMap.optLong("id", -1L)
         if (mapId < 0L) throw IllegalStateException("Vacuum returned an invalid current map ID.")
         val actionParams = JSONArray().put(
-            JSONObject().put("did", "vacuum-get-map-room-list").put("siid", 10).put("aiid", 13)
+            JSONObject().put("did", "actions").put("siid", 10).put("aiid", 13)
                 .put("in", JSONArray().put(mapId))
         )
         val actionResponse = try {

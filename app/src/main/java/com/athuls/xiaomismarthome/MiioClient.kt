@@ -112,15 +112,14 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
         } catch (e: Exception) {
             throw IllegalStateException("Reading saved map list (map action 10/1) failed: ${e.message ?: e.javaClass.simpleName}", e)
         }
-        val mapListResults = mapListResponse.optJSONArray("result")
+        val mapListResult = mapListResponse.optJSONObject("result")
             ?: throw IllegalStateException("Saved-map response shape unexpected. Top-level keys: ${mapListResponse.keys().asSequence().toList()}. Response: ${mapListResponse.toString().take(900)}")
-        val mapListResult = mapListResults.optJSONObject(0)
-            ?: throw IllegalStateException("Vacuum returned an invalid saved-map response.")
         val mapListCode = mapListResult.optInt("code", -1)
         if (mapListCode != 0) throw IllegalStateException("Vacuum rejected the saved-map request (MIoT code $mapListCode).")
         val mapListOutput = mapListResult.optJSONArray("out")
             ?: throw IllegalStateException("Vacuum did not return its saved-map list.")
-        val mapListText = mapListOutput.optString(0, "")
+        val mapListText = mapListOutput.optJSONObject(0)?.optString("value", "")
+            ?: mapListOutput.optString(0, "")
         val mapArray = runCatching { JSONArray(mapListText) }.getOrElse {
             throw IllegalStateException("Vacuum returned an unreadable saved-map list.")
         }
@@ -139,15 +138,14 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
         } catch (e: Exception) {
             throw IllegalStateException("Reading room names (map action 10/13) failed: ${e.message ?: e.javaClass.simpleName}", e)
         }
-        val actionResults = actionResponse.optJSONArray("result")
+        val actionResult = actionResponse.optJSONObject("result")
             ?: throw IllegalStateException("Vacuum returned no room-list response.")
-        val actionResult = actionResults.optJSONObject(0)
-            ?: throw IllegalStateException("Vacuum returned an invalid room-list response.")
         val code = actionResult.optInt("code", 0)
         if (code != 0) throw IllegalStateException("Vacuum rejected the room-list request (MIoT code $code).")
         val output = actionResult.optJSONArray("out")
             ?: throw IllegalStateException("Vacuum did not return its room list.")
-        val payload = output.opt(0)
+        val firstOutput = output.optJSONObject(0)
+        val payload = firstOutput?.opt("value") ?: output.opt(0)
         val roomArray = when (payload) {
             is JSONArray -> payload
             is String -> runCatching { JSONArray(payload) }.getOrElse {
@@ -172,15 +170,11 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
         require(roomIds.isNotEmpty()) { "Select at least one room." }
         require(roomIds.all { it in 0..255 }) { "One or more room IDs are invalid." }
         val ids = roomIds.distinct().joinToString(",")
-        val params = JSONArray().put(
-            JSONObject().put("did", "set-room-clean").put("siid", 7).put("aiid", 3)
-                .put("in", JSONArray().put(ids).put(0).put(1))
-        )
+        val params = JSONObject().put("did", "call-7-3").put("siid", 7).put("aiid", 3)
+            .put("in", JSONArray().put(ids).put(0).put(1))
         val response = request("action", params)
-        val results = response.optJSONArray("result")
+        val item = response.optJSONObject("result")
             ?: throw IllegalStateException("Vacuum returned no room-cleaning acknowledgement.")
-        val item = results.optJSONObject(0)
-            ?: throw IllegalStateException("Vacuum returned an invalid room-cleaning acknowledgement.")
         val code = item.optInt("code", -1)
         if (code != 0) throw IllegalStateException("Vacuum rejected room cleaning (MIoT code $code).")
         return "Room cleaning command accepted for room IDs: $ids."
@@ -265,7 +259,7 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
         return "Purifier accepted the " + label + " change."
     }
 
-    private fun request(method: String, params: JSONArray): JSONObject {
+    private fun request(method: String, params: Any): JSONObject {
         DatagramSocket().use { socket ->
             socket.soTimeout = 5000
             val hello = ByteArray(32) { 0xFF.toByte() }

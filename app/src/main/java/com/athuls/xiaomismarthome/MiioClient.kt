@@ -104,7 +104,11 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
         val mapProperty = JSONArray().put(
             JSONObject().put("did", "prop.10.2").put("siid", 10).put("piid", 2)
         )
-        val mapResponse = request("get_properties", mapProperty)
+        val mapResponse = try {
+            request("get_properties", mapProperty)
+        } catch (e: Exception) {
+            throw IllegalStateException("Reading current map ID failed: ${e.message ?: e.javaClass.simpleName}", e)
+        }
         val mapValues = mapResponse.optJSONArray("result")
             ?: throw IllegalStateException("Vacuum did not return its current map ID.")
         val mapItem = (0 until mapValues.length()).asSequence()
@@ -119,7 +123,11 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
             JSONObject().put("did", "get-map-room-list").put("siid", 10).put("aiid", 13)
                 .put("in", JSONArray().put(mapId))
         )
-        val actionResponse = request("action", actionParams)
+        val actionResponse = try {
+            request("action", actionParams)
+        } catch (e: Exception) {
+            throw IllegalStateException("Reading room names (map action 10/13) failed: ${e.message ?: e.javaClass.simpleName}", e)
+        }
         val actionResults = actionResponse.optJSONArray("result")
             ?: throw IllegalStateException("Vacuum returned no room-list response.")
         val actionResult = actionResults.optJSONObject(0)

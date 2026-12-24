@@ -10,6 +10,8 @@ import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
+internal data class VacuumRoom(val id: Int, val name: String)
+
 /** Xiaomi miIO LAN client. Never logs or exposes the device token. */
 internal class MiioClient(private val ip: String, tokenHex: String) {
     private val token = tokenHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
@@ -95,6 +97,74 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
             append("\nCleaning type: ").append(sweepType)
             append("\nFault code: ").append(valueText(fault))
         }
+    }
+
+    /** Reads the current saved map's room names and IDs. This only invokes the read-only map room-list action. */
+    fun readVacuumRooms(): List<VacuumRoom> {
+        val mapProperty = JSONArray().put(
+            JSONObject().put("did", "prop.10.2").put("siid", 10).put("piid", 2)
+        )
+        val mapResponse = request("get_properties", mapProperty)
+        val mapValues = mapResponse.optJSONArray("result")
+            ?: throw IllegalStateException("Vacuum did not return its current map ID.")
+        val mapItem = (0 until mapValues.length()).asSequence()
+            .mapNotNull { mapValues.optJSONObject(it) }
+            .firstOrNull { it.optInt("siid") == 10 && it.optInt("piid") == 2 }
+        if (mapItem == null || mapItem.optInt("code", -1) != 0 || !mapItem.has("value")) {
+            throw IllegalStateException("Could not read the vacuum's current map ID.")
+        }
+        val mapId = (mapItem.opt("value") as? Number)?.toLong()
+            ?: throw IllegalStateException("Vacuum returned an invalid current map ID.")
+        val actionParams = JSONArray().put(
+            JSONObject().put("did", "get-map-room-list").put("siid", 10).put("aiid", 13)
+                .put("in", JSONArray().put(mapId))
+        )
+        val actionResponse = request("action", actionParams)
+        val actionResults = actionResponse.optJSONArray("result")
+            ?: throw IllegalStateException("Vacuum returned no room-list response.")
+        val actionResult = actionResults.optJSONObject(0)
+            ?: throw IllegalStateException("Vacuum returned an invalid room-list response.")
+        val code = actionResult.optInt("code", 0)
+        if (code != 0) throw IllegalStateException("Vacuum rejected the room-list request (MIoT code $code).")
+        val output = actionResult.optJSONArray("out")
+            ?: throw IllegalStateException("Vacuum did not return its room list.")
+        val payload = output.opt(0)
+        val roomArray = when (payload) {
+            is JSONArray -> payload
+            is String -> runCatching { JSONArray(payload) }.getOrElse {
+                throw IllegalStateException("Vacuum returned an unreadable room list.")
+            }
+            is JSONObject -> payload.optJSONArray("rooms")
+            else -> null
+        } ?: throw IllegalStateException("Vacuum returned an empty or unsupported room list.")
+        val rooms = mutableListOf<VacuumRoom>()
+        for (i in 0 until roomArray.length()) {
+            val room = roomArray.optJSONObject(i) ?: continue
+            val id = room.optInt("id", -1)
+            val name = room.optString("name", "").trim()
+            if (id >= 0 && name.isNotBlank()) rooms.add(VacuumRoom(id, name))
+        }
+        if (rooms.isEmpty()) throw IllegalStateException("The current map contains no named rooms.")
+        return rooms.distinctBy { it.id }
+    }
+
+    /** Starts cleaning only the selected map room IDs; IDs are deliberately sent as a CSV string. */
+    fun startVacuumRoomCleaning(roomIds: List<Int>): String {
+        require(roomIds.isNotEmpty()) { "Select at least one room." }
+        require(roomIds.all { it in 0..255 }) { "One or more room IDs are invalid." }
+        val ids = roomIds.distinct().joinToString(",")
+        val params = JSONArray().put(
+            JSONObject().put("did", "set-room-clean").put("siid", 7).put("aiid", 3)
+                .put("in", JSONArray().put(ids).put(0).put(1))
+        )
+        val response = request("action", params)
+        val results = response.optJSONArray("result")
+            ?: throw IllegalStateException("Vacuum returned no room-cleaning acknowledgement.")
+        val item = results.optJSONObject(0)
+            ?: throw IllegalStateException("Vacuum returned an invalid room-cleaning acknowledgement.")
+        val code = item.optInt("code", -1)
+        if (code != 0) throw IllegalStateException("Vacuum rejected room cleaning (MIoT code $code).")
+        return "Room cleaning command accepted for room IDs: $ids."
     }
 
     /** Reads the model-specific MIoT properties; this method does not change device state. */

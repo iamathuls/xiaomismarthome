@@ -99,26 +99,37 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
         }
     }
 
-    /** Reads the current saved map's room names and IDs. This only invokes the read-only map room-list action. */
+    /** Reads the current saved map and its room names using read-only map actions. */
     fun readVacuumRooms(): List<VacuumRoom> {
-        val mapProperty = JSONArray().put(
-            JSONObject().put("did", "prop.10.2").put("siid", 10).put("piid", 2)
+        // The S10 exposes the map list through action 10/1. The current map ID is
+        // contained in the returned JSON string; PIID 10/2 can time out on this model.
+        val mapListParams = JSONArray().put(
+            JSONObject().put("did", "get-map-list").put("siid", 10).put("aiid", 1)
+                .put("in", JSONArray())
         )
-        val mapResponse = try {
-            request("get_properties", mapProperty)
+        val mapListResponse = try {
+            request("action", mapListParams)
         } catch (e: Exception) {
-            throw IllegalStateException("Reading current map ID failed: ${e.message ?: e.javaClass.simpleName}", e)
+            throw IllegalStateException("Reading saved map list (map action 10/1) failed: ${e.message ?: e.javaClass.simpleName}", e)
         }
-        val mapValues = mapResponse.optJSONArray("result")
-            ?: throw IllegalStateException("Vacuum did not return its current map ID.")
-        val mapItem = (0 until mapValues.length()).asSequence()
-            .mapNotNull { mapValues.optJSONObject(it) }
-            .firstOrNull { it.optInt("siid") == 10 && it.optInt("piid") == 2 }
-        if (mapItem == null || mapItem.optInt("code", -1) != 0 || !mapItem.has("value")) {
-            throw IllegalStateException("Could not read the vacuum's current map ID.")
+        val mapListResults = mapListResponse.optJSONArray("result")
+            ?: throw IllegalStateException("Vacuum returned no saved-map response.")
+        val mapListResult = mapListResults.optJSONObject(0)
+            ?: throw IllegalStateException("Vacuum returned an invalid saved-map response.")
+        val mapListCode = mapListResult.optInt("code", -1)
+        if (mapListCode != 0) throw IllegalStateException("Vacuum rejected the saved-map request (MIoT code $mapListCode).")
+        val mapListOutput = mapListResult.optJSONArray("out")
+            ?: throw IllegalStateException("Vacuum did not return its saved-map list.")
+        val mapListText = mapListOutput.optString(0, "")
+        val mapArray = runCatching { JSONArray(mapListText) }.getOrElse {
+            throw IllegalStateException("Vacuum returned an unreadable saved-map list.")
         }
-        val mapId = (mapItem.opt("value") as? Number)?.toLong()
-            ?: throw IllegalStateException("Vacuum returned an invalid current map ID.")
+        val currentMap = (0 until mapArray.length()).asSequence()
+            .mapNotNull { mapArray.optJSONObject(it) }
+            .firstOrNull { it.optBoolean("cur", false) }
+            ?: throw IllegalStateException("No current saved map was identified by the vacuum.")
+        val mapId = currentMap.optLong("id", -1L)
+        if (mapId < 0L) throw IllegalStateException("Vacuum returned an invalid current map ID.")
         val actionParams = JSONArray().put(
             JSONObject().put("did", "get-map-room-list").put("siid", 10).put("aiid", 13)
                 .put("in", JSONArray().put(mapId))

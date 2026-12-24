@@ -10,6 +10,8 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -129,6 +131,10 @@ private fun DeviceInfoPage(title: String, model: String, key: String, ip: String
     var details by remember { mutableStateOf("") }
     var purifierStatus by remember { mutableStateOf("") }
     var statusMessage by remember { mutableStateOf("Live status has not been loaded yet.") }
+    var vacuumRooms by remember { mutableStateOf<List<VacuumRoom>>(emptyList()) }
+    var selectedRoomIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var loadingRooms by remember { mutableStateOf(false) }
+    var startingRoomClean by remember { mutableStateOf(false) }
     fun runControl(command: (MiioClient) -> String) {
         val savedToken = store.getToken(key)
         val savedIp = store.getIp(key) ?: ip
@@ -161,7 +167,7 @@ private fun DeviceInfoPage(title: String, model: String, key: String, ip: String
     }
 
     Surface(Modifier.fillMaxSize(), color = Panel, shape = RoundedCornerShape(20.dp)) {
-        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.padding(24.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Text("Model: $model", color = Muted)
             Text("Local address: ${store.getIp(key) ?: ip}", color = Muted)
@@ -315,6 +321,95 @@ private fun DeviceInfoPage(title: String, model: String, key: String, ip: String
                     Surface(color = PanelAlt, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
                         Text(purifierStatus, color = Color.White, fontSize = 15.sp,
                             modifier = Modifier.padding(18.dp), lineHeight = 25.sp)
+                    }
+                }
+                Text("Room cleaning", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text("Load the rooms saved in the vacuum's current map, then select one or more rooms.", color = Muted, fontSize = 11.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button(onClick = {
+                        val savedToken = store.getToken(key)
+                        val savedIp = store.getIp(key) ?: ip
+                        if (savedToken == null) {
+                            statusMessage = "No saved token. Pair the vacuum in Settings first."
+                        } else {
+                            loadingRooms = true
+                            statusMessage = "Reading rooms from the vacuum's current map…"
+                            (context as? ComponentActivity)?.lifecycleScope?.launch {
+                                val response = withContext(Dispatchers.IO) {
+                                    runCatching { MiioClient(savedIp, savedToken).readVacuumRooms() }
+                                }
+                                loadingRooms = false
+                                response.onSuccess { rooms ->
+                                    vacuumRooms = rooms
+                                    selectedRoomIds = emptySet()
+                                    statusMessage = "Loaded ${rooms.size} rooms from the current map."
+                                }.onFailure {
+                                    statusMessage = it.message ?: "Could not load rooms from the vacuum."
+                                }
+                            } ?: run {
+                                loadingRooms = false
+                                statusMessage = "Unable to start room-list request."
+                            }
+                        }
+                    }, enabled = store.isConfigured(key) && !testing && !refreshingStatus && !loadingRooms && !startingRoomClean,
+                        modifier = Modifier.height(44.dp)) {
+                        Text(if (loadingRooms) "Loading rooms…" else "Load rooms")
+                    }
+                    if (vacuumRooms.isNotEmpty()) {
+                        TextButton(onClick = { selectedRoomIds = vacuumRooms.map { it.id }.toSet() },
+                            enabled = !loadingRooms && !startingRoomClean) { Text("Select all") }
+                        TextButton(onClick = { selectedRoomIds = emptySet() },
+                            enabled = !loadingRooms && !startingRoomClean) { Text("Clear") }
+                    }
+                }
+                if (vacuumRooms.isEmpty()) {
+                    Text("No rooms loaded yet. Tap Load rooms to read the saved map.", color = Muted, fontSize = 12.sp)
+                } else {
+                    Surface(color = PanelAlt, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+                            vacuumRooms.forEach { room ->
+                                Row(Modifier.fillMaxWidth().clickable {
+                                    selectedRoomIds = if (room.id in selectedRoomIds) selectedRoomIds - room.id else selectedRoomIds + room.id
+                                }.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(checked = room.id in selectedRoomIds, onCheckedChange = { checked ->
+                                        selectedRoomIds = if (checked) selectedRoomIds + room.id else selectedRoomIds - room.id
+                                    }, enabled = !loadingRooms && !startingRoomClean)
+                                    Text(room.name, color = Color.White, modifier = Modifier.weight(1f), fontSize = 14.sp)
+                                    Text("ID ${room.id}", color = Muted, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                    Text("${selectedRoomIds.size} of ${vacuumRooms.size} rooms selected", color = Muted, fontSize = 11.sp)
+                    Button(onClick = {
+                        val savedToken = store.getToken(key)
+                        val savedIp = store.getIp(key) ?: ip
+                        val selected = selectedRoomIds.toList().sorted()
+                        if (savedToken == null) {
+                            statusMessage = "No saved token. Pair the vacuum in Settings first."
+                        } else if (selected.isEmpty()) {
+                            statusMessage = "Select at least one room."
+                        } else {
+                            startingRoomClean = true
+                            statusMessage = "Sending selected room-cleaning command…"
+                            (context as? ComponentActivity)?.lifecycleScope?.launch {
+                                val response = withContext(Dispatchers.IO) {
+                                    runCatching { MiioClient(savedIp, savedToken).startVacuumRoomCleaning(selected) }
+                                }
+                                startingRoomClean = false
+                                response.onSuccess {
+                                    statusMessage = it
+                                }.onFailure {
+                                    statusMessage = it.message ?: "Could not start room cleaning."
+                                }
+                            } ?: run {
+                                startingRoomClean = false
+                                statusMessage = "Unable to start room-cleaning command."
+                            }
+                        }
+                    }, enabled = store.isConfigured(key) && selectedRoomIds.isNotEmpty() && !testing && !refreshingStatus && !loadingRooms && !startingRoomClean,
+                        modifier = Modifier.height(48.dp)) {
+                        Text(if (startingRoomClean) "Starting…" else "Clean selected rooms")
                     }
                 }
                 Text("This first test only reads device information and status; it does not start or move the vacuum.", color = Muted, fontSize = 11.sp)

@@ -118,7 +118,7 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
             .put("did", "call-10-13")
             .put("siid", 10)
             .put("aiid", 13)
-            .put("in", JSONArray().put(mapId))
+            .put("in", JSONArray().put(JSONObject().put("piid", 2).put("value", mapId)))
 
         val response = request("action", actionParams)
         val actionResult = response.optJSONObject("result")

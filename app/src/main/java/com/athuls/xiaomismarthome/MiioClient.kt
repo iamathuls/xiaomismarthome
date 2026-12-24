@@ -332,7 +332,7 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
             hello[2] = 0
             hello[3] = 32
             socket.send(DatagramPacket(hello, hello.size, address, 54321))
-            val helloReply = receive(socket)
+            val helloReply = receive(socket, "miIO hello reply")
             if (helloReply.size != 32 || helloReply[0] != 0x21.toByte() || helloReply[1] != 0x31.toByte()) {
                 throw IllegalStateException("Unexpected reply. Confirm the purifier IP address.")
             }
@@ -361,7 +361,7 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
             token.copyInto(packet, 16)
             md5(packet).copyInto(packet, 16)
             socket.send(DatagramPacket(packet, packet.size, address, 54321))
-            val reply = receive(socket)
+            val reply = receive(socket, "$method acknowledgement")
             if (reply.size < 48 || reply[0] != 0x21.toByte() || reply[1] != 0x31.toByte()) {
                 throw IllegalStateException("Invalid response from purifier.")
             }
@@ -382,10 +382,14 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
         }
     }
 
-    private fun receive(socket: DatagramSocket): ByteArray {
+    private fun receive(socket: DatagramSocket, stage: String): ByteArray {
         val buffer = ByteArray(2048)
         val packet = DatagramPacket(buffer, buffer.size)
-        socket.receive(packet)
+        try {
+            socket.receive(packet)
+        } catch (_: java.net.SocketTimeoutException) {
+            throw IllegalStateException("Timed out waiting for the vacuum's $stage. Check that the tablet and vacuum are on the same Wi-Fi network and that the saved vacuum IP is current.")
+        }
         if (packet.address != address) throw IllegalStateException("Reply came from an unexpected device.")
         return packet.data.copyOf(packet.length)
     }

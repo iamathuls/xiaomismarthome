@@ -337,11 +337,7 @@ private fun DeviceInfoPage(title: String, model: String, key: String, ip: String
                             (context as? ComponentActivity)?.lifecycleScope?.launch {
                                 val response = withContext(Dispatchers.IO) {
                                     runCatching {
-                                        val summary = MiioClient(savedIp, savedToken).probeSiid10Properties()
-                                        withContext(Dispatchers.Main) {
-                                            statusMessage = summary
-                                        }
-                                        emptyList<VacuumRoom>()
+                                        MiioClient(savedIp, savedToken).readVacuumRooms()
                                     }
                                 }
                                 loadingRooms = false

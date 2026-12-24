@@ -108,69 +108,50 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
         val errorMessage: String? = null
     )
 
-    fun readVacuumRooms():
+    fun readVacuumRooms(): List<VacuumRoom> {
+        // PIID 2 is readable locally. PIID 17 is an action output, not a
+        // readable property on this S10 firmware.
+        val mapIdProp = fetchVacuumMapId()
+        val mapId = mapIdProp
 
-            List<VacuumRoom> {
-        fun fetchSingleProperty(piid: Int): PropertyReadResult {
-            val params = JSONArray().put(
-                JSONObject()
-                    .put("did", "prop.10.$piid")
-                    .put("siid", 10)
-                    .put("piid", piid)
-            )
-            return try {
-                val response = request("get_properties", params)
-                Log.d("MiioClient", "siid=10 piid=$piid raw=${response.toString().take(2000)}")
+        val actionParams = JSONObject()
+            .put("did", "call-10-13")
+            .put("siid", 10)
+            .put("aiid", 13)
+            .put("in", JSONArray().put(mapId))
 
-                val errorObj = response.optJSONObject("error")
-                if (errorObj != null) {
-                    return PropertyReadResult(
-                        value = null,
-                        code = errorObj.optInt("code", -1),
-                        errorMessage = errorObj.optString("message", "RPC error")
-                    )
-                }
-
-                val item = response.optJSONArray("result")?.optJSONObject(0)
-                    ?: return PropertyReadResult(null, errorMessage = "Missing result[0]")
-
-                val code = item.optInt("code", -1)
-                if (code != 0 || !item.has("value")) {
-                    return PropertyReadResult(
-                        value = null,
-                        code = code,
-                        errorMessage = item.optString("message", "Non-zero property code")
-                    )
-                }
-                PropertyReadResult(value = item.opt("value"), code = code)
-            } catch (e: Exception) {
-                Log.e("MiioClient", "siid=10 piid=$piid failed", e)
-                PropertyReadResult(value = null, errorMessage = e.message ?: e.javaClass.simpleName)
-            }
-        }
-
-
-
-        val mapIdProp = fetchSingleProperty(2)
-        val mapListProp = fetchSingleProperty(4)
-        val roomListProp = fetchSingleProperty(17)
-
-        val currentMapId = (mapIdProp.value as? Number)?.toLong()
-        val mapArray = asJsonArray(mapListProp.value)
-        val mapId = currentMapId ?: mapArray?.let { maps ->
-            (0 until maps.length()).asSequence().mapNotNull { maps.optJSONObject(it) }
-                .firstOrNull { it.optBoolean("cur", false) }?.optLong("id", -1L)
-        }
-
-        if (mapId == null || mapId < 0L) {
-            throw IllegalStateException(
-                "Could not read current map ID (piid=2 code=${mapIdProp.code} msg=${mapIdProp.errorMessage})."
-            )
-        }
-
-        val roomArray = asJsonArray(roomListProp.value)
+        val response = request("action", actionParams)
+        val actionResult = response.optJSONObject("result")
             ?: throw IllegalStateException(
-                "Read map ID ($mapId), but siid=10 piid=17 failed (code=${roomListProp.code}, msg=${roomListProp.errorMessage})."
+                "Room-list action returned an unexpected response: ${response.toString().take(1200)}"
+            )
+        val code = actionResult.optInt("code", -1)
+        if (code != 0) {
+            throw IllegalStateException(
+                "Vacuum rejected get-map-room-list (MIoT code $code): ${response.toString().take(900)}"
+            )
+        }
+
+        val output = actionResult.optJSONArray("out")
+            ?: throw IllegalStateException(
+                "Room-list action was accepted but returned no output. Map ID: $mapId. " +
+                    "Response: ${response.toString().take(1200)}"
+            )
+
+        var payload: Any? = null
+        for (i in 0 until output.length()) {
+            val item = output.optJSONObject(i)
+            if (item != null && (!item.has("piid") || item.optInt("piid") == 17)) {
+                payload = if (item.has("value")) item.opt("value") else item
+                break
+            }
+            if (item == null && i == 0) payload = output.opt(i)
+        }
+
+        val roomArray = asJsonArray(payload)
+            ?: throw IllegalStateException(
+                "Room-list action returned an unreadable PIID 17 payload. " +
+                    "Response: ${response.toString().take(1200)}"
             )
 
         val rooms = mutableListOf<VacuumRoom>()
@@ -180,11 +161,36 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
             val name = room.optString("name", "").trim()
             if (id >= 0 && name.isNotBlank()) rooms.add(VacuumRoom(id, name))
         }
-
         if (rooms.isEmpty()) {
-            throw IllegalStateException("Map ($mapId) returned no named rooms.")
+            throw IllegalStateException(
+                "Map $mapId returned no named rooms. PIID 17: ${roomArray.toString().take(900)}"
+            )
         }
         return rooms.distinctBy { it.id }
+    }
+
+    private fun fetchVacuumMapId(): Long {
+        val params = JSONArray().put(
+            JSONObject()
+                .put("did", "prop.10.2")
+                .put("siid", 10)
+                .put("piid", 2)
+        )
+        val response = request("get_properties", params)
+        val item = response.optJSONArray("result")?.optJSONObject(0)
+            ?: throw IllegalStateException(
+                "Could not read current map ID (SIID 10 / PIID 2): ${response.toString().take(900)}"
+            )
+        val code = item.optInt("code", -1)
+        val mapId = if (code == 0 && item.has("value")) {
+            (item.opt("value") as? Number)?.toLong()
+        } else null
+        if (mapId == null || mapId <= 0L) {
+            throw IllegalStateException(
+                "Current map ID unavailable (PIID 2 code=$code): ${response.toString().take(900)}"
+            )
+        }
+        return mapId
     }
     private fun asJsonArray(value: Any?): JSONArray? = when (value) {
         is JSONArray -> value

@@ -9,6 +9,8 @@ import java.security.MessageDigest
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import android.util.Log
+
 
 internal data class VacuumRoom(val id: Int, val name: String)
 
@@ -100,44 +102,77 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
     }
 
     /** Reads saved-map and room-list properties using read-only MIoT property requests. */
-    fun readVacuumRooms(): List<VacuumRoom> {
-        val params = JSONArray()
-        listOf(2, 3, 4, 17).forEach { piid ->
-            params.put(JSONObject().put("did", "prop.10.$piid").put("siid", 10).put("piid", piid))
+    private data class PropertyReadResult(
+        val value: Any?,
+        val code: Int? = null,
+        val errorMessage: String? = null
+    )
+
+    fun readVacuumRooms():
+
+            List<VacuumRoom> {
+        fun fetchSingleProperty(piid: Int): PropertyReadResult {
+            val params = JSONArray().put(
+                JSONObject()
+                    .put("did", "prop.10.$piid")
+                    .put("siid", 10)
+                    .put("piid", piid)
+            )
+            return try {
+                val response = request("get_properties", params)
+                Log.d("MiioClient", "siid=10 piid=$piid raw=${response.toString().take(2000)}")
+
+                val errorObj = response.optJSONObject("error")
+                if (errorObj != null) {
+                    return PropertyReadResult(
+                        value = null,
+                        code = errorObj.optInt("code", -1),
+                        errorMessage = errorObj.optString("message", "RPC error")
+                    )
+                }
+
+                val item = response.optJSONArray("result")?.optJSONObject(0)
+                    ?: return PropertyReadResult(null, errorMessage = "Missing result[0]")
+
+                val code = item.optInt("code", -1)
+                if (code != 0 || !item.has("value")) {
+                    return PropertyReadResult(
+                        value = null,
+                        code = code,
+                        errorMessage = item.optString("message", "Non-zero property code")
+                    )
+                }
+                PropertyReadResult(value = item.opt("value"), code = code)
+            } catch (e: Exception) {
+                Log.e("MiioClient", "siid=10 piid=$piid failed", e)
+                PropertyReadResult(value = null, errorMessage = e.message ?: e.javaClass.simpleName)
+            }
         }
-        val response = try {
-            request("get_properties", params)
-        } catch (e: Exception) {
-            throw IllegalStateException("Reading vacuum map properties failed: ${e.message ?: e.javaClass.simpleName}", e)
-        }
-        val values = response.optJSONArray("result")
-            ?: throw IllegalStateException("Vacuum returned no map-property results. Response: ${response.toString().take(900)}")
-        val properties = (0 until values.length()).mapNotNull { values.optJSONObject(it) }
-            .associateBy { it.optInt("piid", -1) }
-        fun propertyValue(piid: Int): Any? {
-            val item = properties[piid] ?: return null
-            if (item.optInt("code", -1) != 0 || !item.has("value")) return null
-            return item.opt("value")
-        }
-        val currentMapId = (propertyValue(2) as? Number)?.toLong()
-        val mapListValue = propertyValue(4)
-        val roomListValue = propertyValue(17)
-        fun asJsonArray(value: Any?): JSONArray? = when (value) {
-            is JSONArray -> value
-            is String -> runCatching { JSONArray(value) }.getOrNull()
-            is JSONObject -> value.optJSONArray("rooms")
-            else -> null
-        }
-        val mapArray = asJsonArray(mapListValue)
+
+
+
+        val mapIdProp = fetchSingleProperty(2)
+        val mapListProp = fetchSingleProperty(4)
+        val roomListProp = fetchSingleProperty(17)
+
+        val currentMapId = (mapIdProp.value as? Number)?.toLong()
+        val mapArray = asJsonArray(mapListProp.value)
         val mapId = currentMapId ?: mapArray?.let { maps ->
             (0 until maps.length()).asSequence().mapNotNull { maps.optJSONObject(it) }
                 .firstOrNull { it.optBoolean("cur", false) }?.optLong("id", -1L)
         }
+
         if (mapId == null || mapId < 0L) {
-            throw IllegalStateException("Vacuum map properties returned no valid current map ID. Raw properties: ${response.toString().take(1200)}")
+            throw IllegalStateException(
+                "Could not read current map ID (piid=2 code=${mapIdProp.code} msg=${mapIdProp.errorMessage})."
+            )
         }
-        val roomArray = asJsonArray(roomListValue)
-            ?: throw IllegalStateException("Vacuum returned a current map ID ($mapId) but no readable room-name list. Raw properties: ${response.toString().take(1200)}")
+
+        val roomArray = asJsonArray(roomListProp.value)
+            ?: throw IllegalStateException(
+                "Read map ID ($mapId), but siid=10 piid=17 failed (code=${roomListProp.code}, msg=${roomListProp.errorMessage})."
+            )
+
         val rooms = mutableListOf<VacuumRoom>()
         for (i in 0 until roomArray.length()) {
             val room = roomArray.optJSONObject(i) ?: continue
@@ -145,8 +180,47 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
             val name = room.optString("name", "").trim()
             if (id >= 0 && name.isNotBlank()) rooms.add(VacuumRoom(id, name))
         }
-        if (rooms.isEmpty()) throw IllegalStateException("The current map ($mapId) contains no named rooms. Raw properties: ${response.toString().take(1200)}")
+
+        if (rooms.isEmpty()) {
+            throw IllegalStateException("Map ($mapId) returned no named rooms.")
+        }
         return rooms.distinctBy { it.id }
+    }
+    private fun asJsonArray(value: Any?): JSONArray? = when (value) {
+        is JSONArray -> value
+        is String -> runCatching { JSONArray(value) }.getOrNull()
+        is JSONObject -> value.optJSONArray("rooms")
+        else -> null
+    }
+
+
+    fun probeSiid10Properties(range: IntRange = 1..25): String {
+        val found = mutableListOf<String>()
+        for (piid in range) {
+            val params = JSONArray().put(
+                JSONObject()
+                    .put("did", "prop.10.$piid")
+                    .put("siid", 10)
+                    .put("piid", piid)
+            )
+            try {
+                val response = request("get_properties", params)
+                val item = response.optJSONArray("result")?.optJSONObject(0)
+                val code = item?.optInt("code", -1) ?: -1
+                if (code == 0) {
+                    val value = item?.opt("value")?.toString()?.take(500) ?: "null"
+                    val line = "piid=$piid -> $value"
+                    found.add(line)
+                    Log.d("MiioClient", "PROBE OK $line")
+                } else {
+                    Log.d("MiioClient", "PROBE SKIP piid=$piid code=$code")
+                }
+            } catch (e: Exception) {
+                Log.d("MiioClient", "PROBE ERR piid=$piid msg=${e.message}")
+            }
+        }
+        return if (found.isEmpty()) "No readable siid=10 properties found."
+        else found.joinToString("\n")
     }
 
     /** Starts cleaning only the selected map room IDs; IDs are deliberately sent as a CSV string. */
@@ -174,7 +248,7 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
         val response = request("get_properties", params)
         val values = response.optJSONArray("result")
             ?: throw IllegalStateException("Purifier did not return MIoT properties: " +
-                (response.optJSONObject("error")?.optString("message") ?: "unknown response"))
+                    (response.optJSONObject("error")?.optString("message") ?: "unknown response"))
         val byProperty = mutableMapOf<Pair<Int, Int>, JSONObject>()
         for (i in 0 until values.length()) {
             val item = values.optJSONObject(i) ?: continue
@@ -266,7 +340,7 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
 
             val deviceId = helloReply.copyOfRange(8, 12)
             val deviceStamp = readUInt32(helloReply, 12)
-            val requestId = 1
+            val requestId = (1..9999).random()
             val payload = JSONObject().put("id", requestId).put("method", method)
                 .put("params", params).toString().toByteArray(Charsets.UTF_8) + byteArrayOf(0)
             val encrypted = crypt(Cipher.ENCRYPT_MODE, payload)
@@ -322,7 +396,7 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
     private fun md5(data: ByteArray): ByteArray = MessageDigest.getInstance("MD5").digest(data)
     private fun readUInt32(data: ByteArray, offset: Int): Long =
         ((data[offset].toLong() and 255) shl 24) or ((data[offset + 1].toLong() and 255) shl 16) or
-        ((data[offset + 2].toLong() and 255) shl 8) or (data[offset + 3].toLong() and 255)
+                ((data[offset + 2].toLong() and 255) shl 8) or (data[offset + 3].toLong() and 255)
     private fun putUInt16(data: ByteArray, offset: Int, value: Int) {
         data[offset] = (value ushr 8).toByte(); data[offset + 1] = value.toByte()
     }

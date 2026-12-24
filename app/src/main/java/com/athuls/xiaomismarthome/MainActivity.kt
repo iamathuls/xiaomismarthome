@@ -242,7 +242,82 @@ private fun DeviceInfoPage(title: String, model: String, key: String, ip: String
                 }
                 Text("Power and mode controls send commands directly over your local Wi-Fi.", color = Muted, fontSize = 11.sp)
             } else {
-                Text("Vacuum communication will be implemented and tested separately.", color = Muted)
+                Button(onClick = {
+                    val savedToken = store.getToken(key)
+                    val savedIp = store.getIp(key) ?: ip
+                    if (savedToken == null) {
+                        result = "No saved token. Pair the vacuum in Settings first."
+                    } else {
+                        testing = true
+                        result = "Testing vacuum authentication and reading status…"
+                        (context as? ComponentActivity)?.lifecycleScope?.launch {
+                            val response = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val client = MiioClient(savedIp, savedToken)
+                                    val deviceInfo = client.getDeviceInfo()
+                                    val liveStatus = client.readVacuumStatus()
+                                    deviceInfo to liveStatus
+                                }
+                            }
+                            testing = false
+                            response.onSuccess {
+                                details = it.first
+                                purifierStatus = it.second
+                                result = "Connected · authentication successful"
+                                statusMessage = "Vacuum status updated successfully."
+                            }.onFailure {
+                                details = ""
+                                purifierStatus = ""
+                                result = it.message ?: "Vacuum connection failed. Check its IP, token and Wi-Fi."
+                            }
+                        } ?: run {
+                            testing = false
+                            result = "Unable to start vacuum connection test."
+                        }
+                    }
+                }, enabled = store.isConfigured(key) && !testing && !refreshingStatus,
+                    modifier = Modifier.height(48.dp)) {
+                    Text(if (testing) "Testing…" else "Test vacuum connection")
+                }
+                Text(result, color = if (result.startsWith("Connected")) Good else Muted, fontSize = 12.sp)
+                if (details.isNotBlank()) Text(details, color = Color.White, fontSize = 13.sp)
+                Button(onClick = {
+                    val savedToken = store.getToken(key)
+                    val savedIp = store.getIp(key) ?: ip
+                    if (savedToken == null) {
+                        statusMessage = "No saved token. Pair the vacuum in Settings first."
+                    } else {
+                        refreshingStatus = true
+                        statusMessage = "Reading vacuum status…"
+                        (context as? ComponentActivity)?.lifecycleScope?.launch {
+                            val response = withContext(Dispatchers.IO) {
+                                runCatching { MiioClient(savedIp, savedToken).readVacuumStatus() }
+                            }
+                            refreshingStatus = false
+                            response.onSuccess {
+                                purifierStatus = it
+                                statusMessage = "Vacuum status updated successfully."
+                            }.onFailure {
+                                purifierStatus = ""
+                                statusMessage = it.message ?: "Could not read vacuum status."
+                            }
+                        } ?: run {
+                            refreshingStatus = false
+                            statusMessage = "Unable to start vacuum status refresh."
+                        }
+                    }
+                }, enabled = store.isConfigured(key) && !testing && !refreshingStatus,
+                    modifier = Modifier.height(48.dp)) {
+                    Text(if (refreshingStatus) "Refreshing…" else "Refresh vacuum status")
+                }
+                Text(statusMessage, color = if (statusMessage.startsWith("Vacuum status updated")) Good else Muted, fontSize = 12.sp)
+                if (purifierStatus.isNotBlank()) {
+                    Surface(color = PanelAlt, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                        Text(purifierStatus, color = Color.White, fontSize = 15.sp,
+                            modifier = Modifier.padding(18.dp), lineHeight = 25.sp)
+                    }
+                }
+                Text("This first test only reads device information and status; it does not start or move the vacuum.", color = Muted, fontSize = 11.sp)
             }
         }
     }

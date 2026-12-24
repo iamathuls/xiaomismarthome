@@ -376,7 +376,9 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
             if (json.optInt("id", -1) != requestId) throw IllegalStateException("Unexpected response ID from purifier.")
             if (json.has("error")) {
                 val error = json.optJSONObject("error")
-                throw IllegalStateException(error?.optString("message") ?: "Purifier rejected the " + method + " request.")
+                val message = error?.optString("message")?.takeIf { it.isNotBlank() }
+                    ?: "Device returned an unspecified error."
+                throw IllegalStateException("miIO $method failed: $message")
             }
             return json
         }

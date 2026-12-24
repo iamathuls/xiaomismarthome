@@ -99,59 +99,45 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
         }
     }
 
-    /** Reads the current saved map and its room names using read-only map actions. */
+    /** Reads saved-map and room-list properties using read-only MIoT property requests. */
     fun readVacuumRooms(): List<VacuumRoom> {
-        // The S10 exposes the map list through action 10/1. The current map ID is
-        // contained in the returned JSON string; PIID 10/2 can time out on this model.
-        val mapListParams = JSONObject()
-            .put("did", "call-10-1").put("siid", 10).put("aiid", 1)
-            .put("in", JSONArray())
-        val mapListResponse = try {
-            request("action", mapListParams)
+        val params = JSONArray()
+        listOf(2, 3, 4, 17).forEach { piid ->
+            params.put(JSONObject().put("did", "prop.10.$piid").put("siid", 10).put("piid", piid))
+        }
+        val response = try {
+            request("get_properties", params)
         } catch (e: Exception) {
-            throw IllegalStateException("Reading saved map list (map action 10/1) failed: ${e.message ?: e.javaClass.simpleName}", e)
+            throw IllegalStateException("Reading vacuum map properties failed: ${e.message ?: e.javaClass.simpleName}", e)
         }
-        val mapListResult = mapListResponse.optJSONObject("result")
-            ?: throw IllegalStateException("Saved-map response shape unexpected. Top-level keys: ${mapListResponse.keys().asSequence().toList()}. Response: ${mapListResponse.toString().take(900)}")
-        val mapListCode = mapListResult.optInt("code", -1)
-        if (mapListCode != 0) throw IllegalStateException("Vacuum rejected the saved-map request (MIoT code $mapListCode).")
-        val mapListOutput = mapListResult.optJSONArray("out")
-            ?: throw IllegalStateException("Vacuum returned no saved-map output. Response: ${mapListResponse.toString().take(900)}")
-        val mapListText = mapListOutput.optJSONObject(0)?.optString("value", "")
-            ?: mapListOutput.optString(0, "")
-        val mapArray = runCatching { JSONArray(mapListText) }.getOrElse {
-            throw IllegalStateException("Vacuum returned an unreadable saved-map list.")
+        val values = response.optJSONArray("result")
+            ?: throw IllegalStateException("Vacuum returned no map-property results. Response: ${response.toString().take(900)}")
+        val properties = (0 until values.length()).mapNotNull { values.optJSONObject(it) }
+            .associateBy { it.optInt("piid", -1) }
+        fun propertyValue(piid: Int): Any? {
+            val item = properties[piid] ?: return null
+            if (item.optInt("code", -1) != 0 || !item.has("value")) return null
+            return item.opt("value")
         }
-        val currentMap = (0 until mapArray.length()).asSequence()
-            .mapNotNull { mapArray.optJSONObject(it) }
-            .firstOrNull { it.optBoolean("cur", false) }
-            ?: throw IllegalStateException("No current saved map was identified by the vacuum.")
-        val mapId = currentMap.optLong("id", -1L)
-        if (mapId < 0L) throw IllegalStateException("Vacuum returned an invalid current map ID.")
-        val actionParams = JSONObject()
-            .put("did", "call-10-13").put("siid", 10).put("aiid", 13)
-            .put("in", JSONArray().put(mapId))
-        val actionResponse = try {
-            request("action", actionParams)
-        } catch (e: Exception) {
-            throw IllegalStateException("Reading room names (map action 10/13) failed: ${e.message ?: e.javaClass.simpleName}", e)
-        }
-        val actionResult = actionResponse.optJSONObject("result")
-            ?: throw IllegalStateException("Vacuum returned no room-list response.")
-        val code = actionResult.optInt("code", 0)
-        if (code != 0) throw IllegalStateException("Vacuum rejected the room-list request (MIoT code $code).")
-        val output = actionResult.optJSONArray("out")
-            ?: throw IllegalStateException("Vacuum did not return its room list.")
-        val firstOutput = output.optJSONObject(0)
-        val payload = firstOutput?.opt("value") ?: output.opt(0)
-        val roomArray = when (payload) {
-            is JSONArray -> payload
-            is String -> runCatching { JSONArray(payload) }.getOrElse {
-                throw IllegalStateException("Vacuum returned an unreadable room list.")
-            }
-            is JSONObject -> payload.optJSONArray("rooms")
+        val currentMapId = (propertyValue(2) as? Number)?.toLong()
+        val mapListValue = propertyValue(4)
+        val roomListValue = propertyValue(17)
+        fun asJsonArray(value: Any?): JSONArray? = when (value) {
+            is JSONArray -> value
+            is String -> runCatching { JSONArray(value) }.getOrNull()
+            is JSONObject -> value.optJSONArray("rooms")
             else -> null
-        } ?: throw IllegalStateException("Vacuum returned an empty or unsupported room list.")
+        }
+        val mapArray = asJsonArray(mapListValue)
+        val mapId = currentMapId ?: mapArray?.let { maps ->
+            (0 until maps.length()).asSequence().mapNotNull { maps.optJSONObject(it) }
+                .firstOrNull { it.optBoolean("cur", false) }?.optLong("id", -1L)
+        }
+        if (mapId == null || mapId < 0L) {
+            throw IllegalStateException("Vacuum map properties returned no valid current map ID. Raw properties: ${response.toString().take(1200)}")
+        }
+        val roomArray = asJsonArray(roomListValue)
+            ?: throw IllegalStateException("Vacuum returned a current map ID ($mapId) but no readable room-name list. Raw properties: ${response.toString().take(1200)}")
         val rooms = mutableListOf<VacuumRoom>()
         for (i in 0 until roomArray.length()) {
             val room = roomArray.optJSONObject(i) ?: continue
@@ -159,7 +145,7 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
             val name = room.optString("name", "").trim()
             if (id >= 0 && name.isNotBlank()) rooms.add(VacuumRoom(id, name))
         }
-        if (rooms.isEmpty()) throw IllegalStateException("The current map contains no named rooms.")
+        if (rooms.isEmpty()) throw IllegalStateException("The current map ($mapId) contains no named rooms. Raw properties: ${response.toString().take(1200)}")
         return rooms.distinctBy { it.id }
     }
 

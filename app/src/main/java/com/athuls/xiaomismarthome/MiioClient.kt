@@ -103,10 +103,9 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
     fun readVacuumRooms(): List<VacuumRoom> {
         // The S10 exposes the map list through action 10/1. The current map ID is
         // contained in the returned JSON string; PIID 10/2 can time out on this model.
-        val mapListParams = JSONArray().put(
-            JSONObject().put("did", "actions").put("siid", 10).put("aiid", 1)
-                .put("in", JSONArray())
-        )
+        val mapListParams = JSONObject()
+            .put("did", "call-10-1").put("siid", 10).put("aiid", 1)
+            .put("in", JSONArray())
         val mapListResponse = try {
             request("action", mapListParams)
         } catch (e: Exception) {
@@ -117,7 +116,7 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
         val mapListCode = mapListResult.optInt("code", -1)
         if (mapListCode != 0) throw IllegalStateException("Vacuum rejected the saved-map request (MIoT code $mapListCode).")
         val mapListOutput = mapListResult.optJSONArray("out")
-            ?: throw IllegalStateException("Vacuum did not return its saved-map list.")
+            ?: throw IllegalStateException("Vacuum returned no saved-map output. Response: ${mapListResponse.toString().take(900)}")
         val mapListText = mapListOutput.optJSONObject(0)?.optString("value", "")
             ?: mapListOutput.optString(0, "")
         val mapArray = runCatching { JSONArray(mapListText) }.getOrElse {
@@ -129,10 +128,9 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
             ?: throw IllegalStateException("No current saved map was identified by the vacuum.")
         val mapId = currentMap.optLong("id", -1L)
         if (mapId < 0L) throw IllegalStateException("Vacuum returned an invalid current map ID.")
-        val actionParams = JSONArray().put(
-            JSONObject().put("did", "actions").put("siid", 10).put("aiid", 13)
-                .put("in", JSONArray().put(mapId))
-        )
+        val actionParams = JSONObject()
+            .put("did", "call-10-13").put("siid", 10).put("aiid", 13)
+            .put("in", JSONArray().put(mapId))
         val actionResponse = try {
             request("action", actionParams)
         } catch (e: Exception) {

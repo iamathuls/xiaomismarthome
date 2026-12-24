@@ -113,7 +113,7 @@ internal class MiioClient(private val ip: String, tokenHex: String) {
             throw IllegalStateException("Reading saved map list (map action 10/1) failed: ${e.message ?: e.javaClass.simpleName}", e)
         }
         val mapListResults = mapListResponse.optJSONArray("result")
-            ?: throw IllegalStateException("Vacuum returned no saved-map response.")
+            ?: throw IllegalStateException("Saved-map response shape unexpected. Top-level keys: ${mapListResponse.keys().asSequence().toList()}. Response: ${mapListResponse.toString().take(900)}")
         val mapListResult = mapListResults.optJSONObject(0)
             ?: throw IllegalStateException("Vacuum returned an invalid saved-map response.")
         val mapListCode = mapListResult.optInt("code", -1)

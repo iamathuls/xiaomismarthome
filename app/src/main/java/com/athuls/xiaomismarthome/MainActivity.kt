@@ -41,10 +41,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.decorView.systemUiVisibility = (
-            android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-            android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
-            android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-        )
+                android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                        android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                        android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                )
         setContent { HomePanel(DeviceCredentialStore(applicationContext)) }
     }
 }
@@ -336,16 +336,22 @@ private fun DeviceInfoPage(title: String, model: String, key: String, ip: String
                             statusMessage = "Reading rooms from the vacuum's current map…"
                             (context as? ComponentActivity)?.lifecycleScope?.launch {
                                 val response = withContext(Dispatchers.IO) {
-                                    runCatching { MiioClient(savedIp, savedToken).readVacuumRooms() }
+                                    runCatching {
+                                        val summary = MiioClient(savedIp, savedToken).probeSiid10Properties()
+                                        withContext(Dispatchers.Main) {
+                                            statusMessage = summary
+                                        }
+                                        emptyList<VacuumRoom>()
+                                    }
                                 }
                                 loadingRooms = false
                                 response.onSuccess { rooms ->
                                     vacuumRooms = rooms
                                     selectedRoomIds = emptySet()
-                                    statusMessage = "Loaded ${rooms.size} rooms from the current map."
                                 }.onFailure {
-                                    statusMessage = it.message ?: "Could not load rooms from the vacuum."
+                                    statusMessage = it.message ?: "Could not probe siid=10 properties."
                                 }
+
                             } ?: run {
                                 loadingRooms = false
                                 statusMessage = "Unable to start room-list request."
